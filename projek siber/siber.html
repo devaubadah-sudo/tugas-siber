@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simulasi RSA</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --tx:#1b1f24; --mut:#6a737d; --ac:#2f7d32; --bd:#d8dce1; --code:#eef1f4; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#111418; --card:#1b2026; --tx:#e6e9ed; --mut:#98a2ad; --ac:#7ccf80; --bd:#2f3740; --code:#12161b; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:24px 16px; background:var(--bg); color:var(--tx); font:16px/1.5 system-ui,Segoe UI,Arial,sans-serif; }
+  main { max-width:760px; margin:0 auto; }
+  h1 { font-size:1.5rem; margin:0 0 4px; }
+  p.sub { color:var(--mut); margin:0 0 20px; }
+  .card { background:var(--card); border:1px solid var(--bd); border-radius:10px; padding:16px; margin-bottom:16px; }
+  h2 { font-size:1.05rem; margin:0 0 12px; color:var(--ac); }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:12px; }
+  label { display:block; font-size:.85rem; color:var(--mut); margin-bottom:4px; }
+  input, textarea { width:100%; padding:8px 10px; border:1px solid var(--bd); border-radius:6px; background:var(--code); color:var(--tx); font:inherit; }
+  textarea { font-family:ui-monospace,Consolas,monospace; resize:vertical; }
+  button { margin-top:12px; padding:9px 16px; border:0; border-radius:6px; background:var(--ac); color:#fff; font:inherit; font-weight:600; cursor:pointer; }
+  @media (prefers-color-scheme: dark) { button { color:#0d1a0e; } }
+  button:disabled { opacity:.4; cursor:not-allowed; }
+  pre { margin:0; padding:12px; background:var(--code); border-radius:6px; overflow-x:auto; font:.88rem/1.55 ui-monospace,Consolas,monospace; white-space:pre-wrap; }
+  .err { color:#d93025; font-weight:600; margin-top:10px; }
+  .keys { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:12px; }
+  @media (max-width:520px) { .keys { grid-template-columns:1fr; } }
+  .key { padding:10px; border:1px dashed var(--bd); border-radius:6px; }
+  .key b { color:var(--ac); }
+</style>
+</head>
+<body>
+<main>
+  <h1>Simulasi RSA</h1>
+  <p class="sub">Pengantar Keamanan Siber &middot; Pertemuan 10 &middot; Kriptografi Kunci Asimetris</p>
+
+  <section class="card">
+    <h2>1. Pembuatan Kunci</h2>
+    <div class="grid">
+      <div><label for="p">p (prima)</label><input id="p" type="number" value="17"></div>
+      <div><label for="q">q (prima)</label><input id="q" type="number" value="11"></div>
+      <div><label for="e">e</label><input id="e" type="number" value="7"></div>
+    </div>
+    <button id="btnKey">Buat Kunci</button>
+    <button id="btnRand" style="margin-left:8px;background:transparent;color:var(--ac);border:1px solid var(--ac)">Acak p dan q</button>
+    <div id="keyErr" class="err"></div>
+    <div id="keyOut" hidden>
+      <div class="keys">
+        <div class="key">Kunci publik <b>(e, n)</b><br><span id="pub"></span></div>
+        <div class="key">Kunci privat <b>(d, n)</b><br><span id="priv"></span></div>
+      </div>
+      <pre id="keyLog" style="margin-top:12px"></pre>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>2. Enkripsi</h2>
+    <label for="plain">Plaintext</label>
+    <input id="plain" type="text" value="upgris">
+    <button id="btnEnc" disabled>Enkripsi</button>
+    <div id="encErr" class="err"></div>
+    <pre id="encLog" style="margin-top:12px" hidden></pre>
+  </section>
+
+  <section class="card">
+    <h2>3. Dekripsi</h2>
+    <label for="cipher">Ciphertext (dipisah koma, terisi otomatis setelah enkripsi)</label>
+    <textarea id="cipher" rows="2"></textarea>
+    <button id="btnDec" disabled>Dekripsi</button>
+    <div id="decErr" class="err"></div>
+    <pre id="decLog" style="margin-top:12px" hidden></pre>
+  </section>
+
+  <section class="card">
+    <h2>4. Simulasi Penyerang</h2>
+    <p style="margin:0;color:var(--mut)">Penyerang hanya tahu kunci publik (e, n). Bisakah dia menemukan kunci privat dengan memfaktorkan n?</p>
+    <button id="btnAtk" disabled>Coba pecahkan n</button>
+    <pre id="atkLog" style="margin-top:12px" hidden></pre>
+  </section>
+</main>
+
+<script>
+  // Semua hitungan memakai BigInt supaya angka besar tetap akurat.
+  const $ = id => document.getElementById(id);
+  let pub = null, priv = null;
+
+  function isPrime(x) {
+    if (x < 2n) return false;
+    for (let i = 2n; i * i <= x; i++) if (x % i === 0n) return false;
+    return true;
+  }
+  function gcd(a, b) { while (b) [a, b] = [b, a % b]; return a; }
+  function modPow(b, e, m) {            // b^e mod m
+    let r = 1n; b %= m;
+    while (e > 0n) { if (e & 1n) r = r * b % m; b = b * b % m; e >>= 1n; }
+    return r;
+  }
+  function modInv(e, phi) {             // cari d: (e*d) mod phi = 1
+    let [or, r, os, s] = [e, phi, 1n, 0n];
+    while (r !== 0n) { const q = or / r; [or, r] = [r, or - q * r]; [os, s] = [s, os - q * s]; }
+    return ((os % phi) + phi) % phi;
+  }
+  function setBusy(on) { $('btnEnc').disabled = on; $('btnDec').disabled = on; $('btnAtk').disabled = on; }
+
+  $('btnKey').onclick = () => {
+    $('keyErr').textContent = ''; $('keyOut').hidden = true; setBusy(true); pub = priv = null;
+    try {
+      const p = BigInt($('p').value), q = BigInt($('q').value), e = BigInt($('e').value);
+      if (!isPrime(p) || !isPrime(q)) throw 'p dan q harus bilangan prima.';
+      if (p === q) throw 'p dan q tidak boleh sama.';
+      const n = p * q, phi = (p - 1n) * (q - 1n);
+      if (e <= 1n || e >= phi || gcd(e, phi) !== 1n)
+        throw `e harus 1 < e < ${phi} dan relatif prima dengan ${phi} (FPB = 1).`;
+      const d = modInv(e, phi);
+      pub = { e, n }; priv = { d, n };
+      $('pub').textContent = `(${e}, ${n})`;
+      $('priv').textContent = `(${d}, ${n})`;
+      $('keyLog').textContent =
+`n      = p x q = ${p} x ${q} = ${n}
+phi(n) = (p-1) x (q-1) = ${p-1n} x ${q-1n} = ${phi}
+e      = ${e}   (FPB(${e}, ${phi}) = 1)
+d      = ${d}   (karena ${e} x ${d} = ${e*d}, dan ${e*d} mod ${phi} = ${(e*d)%phi})`;
+      $('keyOut').hidden = false; setBusy(false);
+    } catch (err) { $('keyErr').textContent = (typeof err === 'string') ? err : 'Input tidak valid, isi dengan bilangan bulat.'; }
+  };
+
+  $('btnEnc').onclick = () => {
+    $('encErr').textContent = ''; $('encLog').hidden = true;
+    const text = $('plain').value;
+    if (!text) { $('encErr').textContent = 'Plaintext tidak boleh kosong.'; return; }
+    const out = [], lines = [];
+    for (const ch of text) {
+      const P = BigInt(ch.codePointAt(0));
+      if (P >= pub.n) { $('encErr').textContent = `Karakter "${ch}" (ASCII ${P}) harus lebih kecil dari n (${pub.n}). Pakai p dan q yang lebih besar.`; return; }
+      const C = modPow(P, pub.e, pub.n);
+      out.push(C);
+      lines.push(`'${ch}'  ASCII ${String(P).padStart(3)}  ->  ${P}^${pub.e} mod ${pub.n} = ${C}`);
+    }
+    lines.push('', 'Ciphertext: ' + out.join(', '));
+    $('encLog').textContent = lines.join('\n'); $('encLog').hidden = false;
+    $('cipher').value = out.join(', ');
+  };
+
+  $('btnDec').onclick = () => {
+    $('decErr').textContent = ''; $('decLog').hidden = true;
+    try {
+      const nums = $('cipher').value.split(',').map(s => s.trim()).filter(Boolean).map(BigInt);
+      if (!nums.length) throw 'Ciphertext kosong.';
+      let res = '', lines = [];
+      for (const C of nums) {
+        const P = modPow(C, priv.d, priv.n);
+        const ch = String.fromCodePoint(Number(P));
+        res += ch;
+        lines.push(`${C}^${priv.d} mod ${priv.n} = ${P}  ->  '${ch}'`);
+      }
+      lines.push('', 'Hasil dekripsi: ' + res);
+      $('decLog').textContent = lines.join('\n'); $('decLog').hidden = false;
+    } catch (err) { $('decErr').textContent = (typeof err === 'string') ? err : 'Format ciphertext salah. Pakai angka dipisah koma.'; }
+  };
+
+  // Tombol acak: pilih dua bilangan prima kecil dan e yang valid
+  const PRIMA = [11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47];
+  $('btnRand').onclick = () => {
+    let p, q;
+    do {
+      p = PRIMA[Math.floor(Math.random() * PRIMA.length)];
+      q = PRIMA[Math.floor(Math.random() * PRIMA.length)];
+    } while (p === q);
+    const phi = BigInt((p - 1) * (q - 1));
+    const e = [7, 5, 3, 11, 13, 17].find(x => gcd(BigInt(x), phi) === 1n && BigInt(x) < phi);
+    $('p').value = p; $('q').value = q; $('e').value = e;
+    $('btnKey').click();
+  };
+
+  // Simulasi penyerang: memfaktorkan n dengan mencoba pembagi satu per satu
+  $('btnAtk').onclick = () => {
+    const { e, n } = pub;
+    let f = 2n, tries = 0;
+    for (; f * f <= n; f++) { tries++; if (n % f === 0n) break; }
+    const p2 = f, q2 = n / f;
+    const phi2 = (p2 - 1n) * (q2 - 1n);
+    const d2 = modInv(e, phi2);
+    $('atkLog').textContent =
+`Penyerang hanya tahu: e = ${e}, n = ${n}
+Cara: bagi n dengan 2, 3, 4, ... sampai habis dibagi.
+Ketemu setelah ${tries} percobaan: ${n} = ${p2} x ${q2}
+phi(n) = (${p2}-1) x (${q2}-1) = ${phi2}
+d      = ${d2}   (sama dengan kunci privat asli: ${d2 === priv.d ? 'YA' : 'TIDAK'})
+
+Kesimpulan: n kecil, jadi kunci privat berhasil dibobol dalam sekejap.
+Pada RSA asli, n sebesar 2048 bit (sekitar 617 digit), sehingga
+mencoba pembagi satu per satu tidak mungkin selesai dalam waktu wajar.
+Karena itu p dan q di RSA asli dibuat sangat besar.`;
+    $('atkLog').hidden = false;
+  };
+</script>
+</body>
+</html>
